@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io' as io show HttpClient;
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'speed_snapshot.dart';
 import 'proc_net_dev.dart';
@@ -34,6 +36,9 @@ class QualityThresholds {
 
   const QualityThresholds({this.poorBelow = 512, this.goodBelow = 10000});
 
+  /// Maps a download speed in Kbps to a [NetworkQuality].
+  ///
+  /// Zero or negative speeds are [NetworkQuality.offline].
   NetworkQuality classify(double kbps) {
     if (kbps <= 0) return NetworkQuality.offline;
     if (kbps < poorBelow) return NetworkQuality.poor;
@@ -55,8 +60,10 @@ class QualityThresholds {
 /// monitor.dispose();
 /// ```
 class NetworkSpeedMonitor {
+  /// The configuration this monitor was created with.
   final NetworkSpeedConfig config;
 
+  /// Creates a monitor. Call [start] to begin emitting snapshots.
   NetworkSpeedMonitor({this.config = const NetworkSpeedConfig()});
 
   final StreamController<NetworkSpeedSnapshot> _controller = StreamController<NetworkSpeedSnapshot>.broadcast();
@@ -71,6 +78,9 @@ class NetworkSpeedMonitor {
 
   // Tracks whether /proc/net/dev is working on this device
   bool _procNetDevWorks = false;
+
+  // Set while a tick is running, so slow ticks never overlap.
+  bool _tickInProgress = false;
 
   _ProbeSession? _activeProbe;
 
@@ -113,7 +123,7 @@ class NetworkSpeedMonitor {
 
   Future<void> _initAndroidBaseline() async {
     try {
-      final bytes = await compute(readProcNetDev, null);
+      final bytes = await readProcNetDevAsync();
       if (bytes.$1 > 0 || bytes.$2 > 0) {
         // /proc/net/dev returned real data — use it
         _procNetDevWorks = true;
@@ -132,6 +142,8 @@ class NetworkSpeedMonitor {
   // ── Tick ───────────────────────────────────────────────────────────────────
 
   Future<void> _tick() async {
+    if (_tickInProgress) return;
+    _tickInProgress = true;
     try {
       final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -142,13 +154,15 @@ class NetworkSpeedMonitor {
       }
     } catch (_) {
       _emit(0, 0);
+    } finally {
+      _tickInProgress = false;
     }
   }
 
   // ── Android: /proc/net/dev diff method ────────────────────────────────────
 
   Future<void> _counterAndEmit() async {
-    final bytes = await compute(readProcNetDev, null);
+    final bytes = await readProcNetDevAsync();
     final now = DateTime.now();
 
     final rxBytes = bytes.$1;
@@ -164,8 +178,9 @@ class NetworkSpeedMonitor {
     final elapsed = now.difference(_lastTick).inMilliseconds / 1000.0;
     if (elapsed <= 0) return;
 
-    final rxDelta = (rxBytes - _lastRxBytes).clamp(0, double.maxFinite.toInt());
-    final txDelta = (txBytes - _lastTxBytes).clamp(0, double.maxFinite.toInt());
+    // Counters can reset (interface down/up), so never report a negative delta.
+    final rxDelta = math.max(0, rxBytes - _lastRxBytes);
+    final txDelta = math.max(0, txBytes - _lastTxBytes);
 
     // bytes → Kbps: (bytes × 8 bits) ÷ elapsed seconds ÷ 1000
     final downloadKbps = (rxDelta * 8) / elapsed / 1000;
@@ -187,7 +202,7 @@ class NetworkSpeedMonitor {
       final probe = _ProbeSession(config.probeUrl);
       _activeProbe = probe;
 
-      final bytesReceived = await probe.run(timeoutMs: (config.interval.inMilliseconds * 0.85).toInt());
+      final bytesReceived = await probe.run(timeout: config.interval * 0.85);
 
       stopwatch.stop();
       _activeProbe = null;
@@ -213,7 +228,8 @@ class NetworkSpeedMonitor {
   // ── Emit ───────────────────────────────────────────────────────────────────
 
   void _emit(double downloadKbps, double uploadKbps) {
-    if (_controller.isClosed) return;
+    // A tick that was in flight when stop() was called must not emit.
+    if (!_isRunning || _controller.isClosed) return;
     _controller.add(
       NetworkSpeedSnapshot(
         downloadKbps: downloadKbps,
@@ -229,31 +245,34 @@ class NetworkSpeedMonitor {
 
 class _ProbeSession {
   final String url;
-  bool _cancelled = false;
+  final io.HttpClient _client = io.HttpClient();
+  int _bytesReceived = 0;
 
   _ProbeSession(this.url);
 
-  Future<int> run({required int timeoutMs}) async {
-    int bytesReceived = 0;
+  /// Downloads [url] and returns the bytes received within [timeout].
+  ///
+  /// The whole request, including the body, is bounded by [timeout], and the
+  /// client is always force-closed so no sockets are left open.
+  Future<int> run({required Duration timeout}) async {
+    _client.connectionTimeout = timeout;
     try {
-      final client = io.HttpClient();
-      client.connectionTimeout = Duration(milliseconds: timeoutMs);
-
-      final request = await client.getUrl(Uri.parse(url)).timeout(Duration(milliseconds: timeoutMs));
-
-      final response = await request.close().timeout(Duration(milliseconds: timeoutMs));
-
-      await for (final chunk in response) {
-        if (_cancelled) break;
-        bytesReceived += chunk.length;
-      }
-
-      client.close();
+      await _download().timeout(timeout);
     } catch (_) {
-      // Timeout or network error — return whatever we got
+      // Timeout, cancellation or network error — return whatever we got.
+    } finally {
+      _client.close(force: true);
     }
-    return bytesReceived;
+    return _bytesReceived;
   }
 
-  void cancel() => _cancelled = true;
+  Future<void> _download() async {
+    final request = await _client.getUrl(Uri.parse(url));
+    final response = await request.close();
+    await for (final chunk in response) {
+      _bytesReceived += chunk.length;
+    }
+  }
+
+  void cancel() => _client.close(force: true);
 }

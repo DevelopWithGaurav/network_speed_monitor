@@ -1,3 +1,5 @@
+import 'speed_monitor.dart' show QualityThresholds;
+
 /// Represents a single snapshot of network speed at a point in time.
 class NetworkSpeedSnapshot {
   /// Download speed in kilobits per second (Kbps).
@@ -12,6 +14,8 @@ class NetworkSpeedSnapshot {
   /// Timestamp when this snapshot was captured.
   final DateTime timestamp;
 
+  /// Creates a snapshot. Usually you receive these from
+  /// `NetworkSpeedMonitor.stream` rather than constructing them.
   const NetworkSpeedSnapshot({required this.downloadKbps, required this.uploadKbps, required this.quality, required this.timestamp});
 
   /// Download speed in megabits per second (Mbps).
@@ -46,13 +50,13 @@ enum NetworkQuality {
   /// No network activity detected.
   offline,
 
-  /// Very slow — below 1 Mbps download.
+  /// Very slow — below [QualityThresholds.poorBelow] (default 512 Kbps).
   poor,
 
-  /// Usable — 1–10 Mbps download.
+  /// Usable — below [QualityThresholds.goodBelow] (default 10 Mbps).
   good,
 
-  /// Fast — above 10 Mbps download.
+  /// Fast — at or above [QualityThresholds.goodBelow] (default 10 Mbps).
   excellent;
 
   /// Returns a friendly display label.

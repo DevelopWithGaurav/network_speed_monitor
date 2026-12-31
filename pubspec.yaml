@@ -1,22 +1,30 @@
 name: network_speed_monitor
-description: "A pure Dart package to monitor real-time network upload/download speed by tracking actual app traffic. Includes a stream API, quality labels, and a ready-made widget."
-version: 0.0.1
+description: "Monitor real-time network download/upload speed in Flutter apps. Includes a stream API, quality labels, and ready-made indicator widgets."
+version: 0.0.2
 homepage: https://github.com/DevelopWithGaurav/network_speed_monitor
 repository: https://github.com/DevelopWithGaurav/network_speed_monitor
 issue_tracker: https://github.com/DevelopWithGaurav/network_speed_monitor/issues
 
 environment:
-  sdk: ^3.11.4
-  flutter: ">=1.17.0"
+  sdk: ^3.7.0
+  flutter: ">=3.29.0"
 
 dependencies:
   flutter:
     sdk: flutter
 
 dev_dependencies:
+  flutter_lints: ^6.0.0
   flutter_test:
     sdk: flutter
-  flutter_lints: ^6.0.0
+
+# dart:io is required, so web is not supported.
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  windows:
 
 topics:
   - network

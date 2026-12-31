@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:network_speed_monitor/network_speed_monitor.dart';
@@ -32,6 +34,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final NetworkSpeedMonitor _monitor;
+  late final StreamSubscription<NetworkSpeedSnapshot> _subscription;
   final List<NetworkSpeedSnapshot> _history = [];
   static const int _maxHistory = 20;
 
@@ -41,7 +44,8 @@ class _HomePageState extends State<HomePage> {
     _monitor = NetworkSpeedMonitor(
       config: const NetworkSpeedConfig(interval: Duration(seconds: 1), thresholds: QualityThresholds(poorBelow: 512, goodBelow: 10000)),
     );
-    _monitor.stream.listen((snapshot) {
+    _subscription = _monitor.stream.listen((snapshot) {
+      if (!mounted) return;
       setState(() {
         _history.insert(0, snapshot);
         if (_history.length > _maxHistory) _history.removeLast();
@@ -52,6 +56,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _subscription.cancel();
     _monitor.dispose();
     super.dispose();
   }
@@ -156,6 +161,7 @@ class _ProcNetDevDebugPanelState extends State<_ProcNetDevDebugPanel> {
 
   Future<void> _read() async {
     final raw = await compute(readProcNetDevRaw, null);
+    if (!mounted) return;
     setState(() => _raw = raw);
   }
 

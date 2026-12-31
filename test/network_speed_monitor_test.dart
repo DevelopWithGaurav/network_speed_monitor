@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:network_speed_monitor/network_speed_monitor.dart';
+import 'package:network_speed_monitor/src/proc_net_dev.dart';
 
 void main() {
   group('NetworkSpeedSnapshot', () {
@@ -123,6 +124,39 @@ void main() {
       expect(monitor.config.interval, const Duration(seconds: 2));
       expect(monitor.config.thresholds.poorBelow, 1000);
       monitor.dispose();
+    });
+  });
+
+  group('parseProcNetDev', () {
+    const sample = '''
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:  123456     100    0    0    0     0          0         0   123456     100    0    0    0     0       0          0
+ wlan0: 45678901   9000    0    0    0     0          0         0  2345678    4500    0    0    0     0       0          0
+rmnet0:1000       10    0    0    0     0          0         0      500      5    0    0    0     0       0          0
+''';
+
+    test('sums rx/tx across non-loopback interfaces', () {
+      expect(parseProcNetDev(sample), (45678901 + 1000, 2345678 + 500));
+    });
+
+    test('skips loopback', () {
+      const onlyLo = '    lo:  999 1 0 0 0 0 0 0  999 1 0 0 0 0 0 0';
+      expect(parseProcNetDev(onlyLo), (0, 0));
+    });
+
+    test('does not skip interfaces whose name starts with "lo"', () {
+      const lowpan = 'lowpan0:  10 1 0 0 0 0 0 0  20 1 0 0 0 0 0 0';
+      expect(parseProcNetDev(lowpan), (10, 20));
+    });
+
+    test('ignores malformed lines', () {
+      const malformed = 'eth0: 1 2 3\nwlan0: abc 0 0 0 0 0 0 0 xyz 0 0 0 0 0 0 0';
+      expect(parseProcNetDev(malformed), (0, 0));
+    });
+
+    test('empty input returns zeros', () {
+      expect(parseProcNetDev(''), (0, 0));
     });
   });
 }

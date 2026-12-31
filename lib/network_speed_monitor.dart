@@ -1,6 +1,6 @@
 /// network_speed_monitor
 ///
-/// A pure Dart + Flutter package for monitoring real-time network
+/// A Flutter package for monitoring real-time network
 /// upload/download speed by tracking actual app traffic.
 ///
 /// ## Quick start
@@ -13,7 +13,7 @@
 ///   print('↓ ${snapshot.downloadFormatted}  ↑ ${snapshot.uploadFormatted}');
 ///   print('Quality: ${snapshot.quality.label}');
 /// });
-/// monitor.start();
+/// await monitor.start();
 ///
 /// // In a widget:
 /// NetworkSpeedIndicator(style: SpeedIndicatorStyle.card)

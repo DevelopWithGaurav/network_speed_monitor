@@ -3,7 +3,7 @@
 [![pub.dev](https://img.shields.io/pub/v/network_speed_monitor.svg)](https://pub.dev/packages/network_speed_monitor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A Flutter package that monitors **real-time network upload/download speed** by tracking actual app traffic — no fake file downloads. Includes a stream API, quality labels, and a ready-made widget.
+A Flutter package that monitors **real-time network upload/download speed**. On Android it measures actual device traffic from kernel byte counters; on other platforms it uses a small HTTP probe. Includes a stream API, quality labels, and a ready-made widget.
 
 ---
 
@@ -12,8 +12,8 @@ A Flutter package that monitors **real-time network upload/download speed** by t
 - 📡 **Live speed stream** — emits `NetworkSpeedSnapshot` every second (configurable)
 - 🏷️ **Quality labels** — `Excellent`, `Good`, `Poor`, `Offline` with custom thresholds
 - 🎨 **3 widget styles** — Card, Compact pill, and Dot indicator
-- ⚡ **Zero native code** — pure Dart + Flutter, works everywhere
-- 🌐 **All platforms** — Android, iOS, macOS, Windows, Linux, Web
+- ⚡ **Zero native code** — pure Dart + Flutter, no platform channels
+- 📱 **Platforms** — Android, iOS, macOS, Windows, Linux (Web is not supported, as the package uses `dart:io`)
 - 🔧 **Fully configurable** — interval, probe URL, quality thresholds
 
 ---
@@ -22,7 +22,7 @@ A Flutter package that monitors **real-time network upload/download speed** by t
 
 ```yaml
 dependencies:
-  network_speed_monitor: ^0.0.1
+  network_speed_monitor: ^0.0.2
 ```
 
 ---
@@ -88,7 +88,7 @@ final monitor = NetworkSpeedMonitor(
     // How often to emit snapshots
     interval: Duration(seconds: 1),
 
-    // URL for HTTP probe (used on iOS, macOS, Web, Windows, Linux)
+    // URL for HTTP probe (used on iOS, macOS, Windows, Linux)
     probeUrl: 'https://speed.cloudflare.com/__down?bytes=10000',
 
     // Quality classification thresholds (in Kbps)
@@ -134,7 +134,7 @@ Inter-|   Receive                                                |  Transmit
 wlan0: 45678901   9000   0    0    0     0          0         0  2345678    4500    0    0    0     0       0          0
 ```
 
-The package reads this file every tick using `dart:io`'s `File.readAsStringSync()` inside a `compute()` isolate (so it never blocks the UI thread), then:
+The package reads this file every tick with a non-blocking async `File.readAsString()` (so it never blocks the UI thread), then:
 
 1. Parses out the `rx_bytes` (column 0) and `tx_bytes` (column 8) for every non-loopback interface
 2. Sums them across all interfaces to get total bytes in/out
@@ -142,11 +142,11 @@ The package reads this file every tick using `dart:io`'s `File.readAsStringSync(
 4. Divides by elapsed time to get **bytes per second**
 5. Converts to **Kbps** using: `(deltaBytes × 8) ÷ elapsedSeconds ÷ 1000`
 
-This approach measures **actual real app traffic** — every byte your app (and the OS) sends or receives is counted, not just a synthetic test download.
+This approach measures **actual traffic** — every byte the device sends or receives (your app, other apps, and the OS) is counted, not just a synthetic test download.
 
-**Automatic fallback:** If `/proc/net/dev` returns zero (some Android manufacturers restrict access), the package silently switches to the HTTP probe method described below.
+**Automatic fallback:** If `/proc/net/dev` can't be read or returns zero (some Android versions and manufacturers restrict access), the package silently switches to the HTTP probe method described below.
 
-### iOS / macOS / Windows / Linux / Web — HTTP Probe
+### iOS / macOS / Windows / Linux — HTTP Probe
 
 On platforms where kernel traffic counters aren't accessible from pure Dart, the package performs a lightweight **HTTP probe** each interval:
 
@@ -154,9 +154,11 @@ On platforms where kernel traffic counters aren't accessible from pure Dart, the
 2. Streams the response body, counting every byte received
 3. Starts a `Stopwatch` when the request begins and stops it when the response completes
 4. Calculates download speed: `(bytesReceived × 8) ÷ elapsedSeconds ÷ 1000`
-5. Estimates upload speed from outgoing request header size (~400 bytes)
+5. Estimates upload speed from outgoing request header size (~400 bytes). This is a rough estimate, not a measured upload throughput
 
-The probe runs within 85% of the configured interval duration to ensure it completes before the next tick fires.
+The whole probe (connect, request, and body) is capped at 85% of the configured interval, so it finishes before the next tick fires. Each probe uses a fresh connection, so the result reflects latency as well as bandwidth.
+
+> **Data usage:** with the default 10 KB probe and 1-second interval, the probe downloads about 36 MB per hour while the monitor is running. Increase `interval`, or call `stop()` when the speed isn't on screen, to reduce this.
 
 ### Quality Classification
 

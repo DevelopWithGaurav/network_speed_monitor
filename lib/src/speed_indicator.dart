@@ -54,20 +54,43 @@ class NetworkSpeedIndicator extends StatefulWidget {
 }
 
 class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with SingleTickerProviderStateMixin {
-  late final NetworkSpeedMonitor _monitor;
+  late NetworkSpeedMonitor _monitor;
   bool _ownsMonitor = false;
   StreamSubscription<NetworkSpeedSnapshot>? _subscription;
   NetworkSpeedSnapshot _latest = NetworkSpeedSnapshot.zero();
-  late AnimationController _pulseController;
+  late final AnimationController _pulseController;
 
   @override
   void initState() {
     super.initState();
+    _pulseController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
+    _attachMonitor();
+    _syncPulse();
+  }
 
-    _pulseController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800))..repeat(reverse: true);
+  @override
+  void didUpdateWidget(NetworkSpeedIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.monitor != oldWidget.monitor) {
+      _detachMonitor();
+      _latest = NetworkSpeedSnapshot.zero();
+      _attachMonitor();
+    }
+    _syncPulse();
+  }
 
-    if (widget.monitor != null) {
-      _monitor = widget.monitor!;
+  @override
+  void dispose() {
+    _detachMonitor();
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  void _attachMonitor() {
+    final external = widget.monitor;
+    if (external != null) {
+      _monitor = external;
+      _ownsMonitor = false;
     } else {
       _monitor = NetworkSpeedMonitor();
       _ownsMonitor = true;
@@ -75,16 +98,27 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
     }
 
     _subscription = _monitor.stream.listen((snapshot) {
-      if (mounted) setState(() => _latest = snapshot);
+      if (!mounted) return;
+      setState(() => _latest = snapshot);
+      _syncPulse();
     });
   }
 
-  @override
-  void dispose() {
+  void _detachMonitor() {
     _subscription?.cancel();
-    _pulseController.dispose();
+    _subscription = null;
     if (_ownsMonitor) _monitor.dispose();
-    super.dispose();
+  }
+
+  /// Runs the pulse only when a dot is visible and online, so the card style
+  /// (and the offline state) don't schedule a frame every tick.
+  void _syncPulse() {
+    final shouldPulse = widget.style != SpeedIndicatorStyle.card && _latest.quality != NetworkQuality.offline;
+    if (shouldPulse && !_pulseController.isAnimating) {
+      _pulseController.repeat(reverse: true);
+    } else if (!shouldPulse && _pulseController.isAnimating) {
+      _pulseController.stop();
+    }
   }
 
   @override
@@ -111,7 +145,7 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
     final color = _qualityColor(_latest.quality);
     return AnimatedBuilder(
       animation: _pulseController,
-      builder: (_, __) {
+      builder: (_, _) {
         final opacity = _latest.quality == NetworkQuality.offline ? 0.3 : 0.5 + _pulseController.value * 0.5;
         return Tooltip(
           message: '${_latest.quality.label} · ↓ ${_latest.downloadFormatted}',
@@ -120,8 +154,8 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
             height: 10,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: color.withOpacity(opacity),
-              boxShadow: [BoxShadow(color: color.withOpacity(0.4), blurRadius: 6, spreadRadius: 1)],
+              color: color.withValues(alpha: opacity),
+              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.4), blurRadius: 6, spreadRadius: 1)],
             ),
           ),
         );
@@ -132,8 +166,8 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
   // ── Compact pill style ────────────────────────────────────────────────────
 
   Widget _buildCompact() {
-    final bg = widget.backgroundColor ?? _qualityColor(_latest.quality).withOpacity(0.15);
-    final textColor = widget.textColor ?? _qualityColor(_latest.quality).withValues(alpha: 1);
+    final bg = widget.backgroundColor ?? _qualityColor(_latest.quality).withValues(alpha: 0.15);
+    final textColor = widget.textColor ?? _qualityColor(_latest.quality);
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 300),
@@ -141,7 +175,7 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _qualityColor(_latest.quality).withOpacity(0.3), width: 1),
+        border: Border.all(color: _qualityColor(_latest.quality).withValues(alpha: 0.3), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -174,7 +208,7 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
         color: bg,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: subtleColor, width: 1),
-        boxShadow: [BoxShadow(color: qualityColor.withOpacity(0.08), blurRadius: 16, spreadRadius: 2, offset: const Offset(0, 4))],
+        boxShadow: [BoxShadow(color: qualityColor.withValues(alpha: 0.08), blurRadius: 16, spreadRadius: 2, offset: const Offset(0, 4))],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       child: Column(
@@ -185,10 +219,7 @@ class _NetworkSpeedIndicatorState extends State<NetworkSpeedIndicator> with Sing
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Network Speed',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: labelColor, letterSpacing: 0.5),
-              ),
+              Text('Network Speed', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: labelColor, letterSpacing: 0.5)),
               _QualityBadge(quality: quality, color: qualityColor),
             ],
           ),
@@ -236,20 +267,13 @@ class _QualityBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         spacing: 5,
         children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-          ),
-          Text(
-            quality.label,
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color, letterSpacing: 0.5),
-          ),
+          Container(width: 6, height: 6, decoration: BoxDecoration(shape: BoxShape.circle, color: color)),
+          Text(quality.label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color, letterSpacing: 0.5)),
         ],
       ),
     );
@@ -278,10 +302,7 @@ class _SpeedTile extends StatelessWidget {
           children: [
             Icon(icon, size: 13, color: color),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(fontSize: 11, color: labelColor, fontWeight: FontWeight.w500, letterSpacing: 0.3),
-            ),
+            Text(label, style: TextStyle(fontSize: 11, color: labelColor, fontWeight: FontWeight.w500, letterSpacing: 0.3)),
           ],
         ),
         const SizedBox(height: 6),
