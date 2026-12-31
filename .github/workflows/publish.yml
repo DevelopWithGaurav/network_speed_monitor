@@ -1,0 +1,39 @@
+name: Publish to pub.dev
+
+# Push a tag such as v1.2.3 to release that version.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+' # Tag pattern on pub.dev: v{{version}}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches pubspec.yaml and CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          pubspec="$(sed -n 's/^version: *//p' pubspec.yaml)"
+          if [ "$version" != "$pubspec" ]; then
+            echo "::error::Tag is $version but pubspec.yaml has $pubspec"
+            exit 1
+          fi
+          if ! grep -qxF "## $version" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [version, ci]
+    permissions:
+      id-token: write # Lets pub.dev verify this workflow; no secret needed.
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
